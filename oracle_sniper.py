@@ -100,7 +100,7 @@ OCI_CONFIG = {
     "tenancy": TENANCY,
     "fingerprint": env("OCI_FINGERPRINT", required=True),
     "key_content": env("OCI_PRIVATE_KEY", required=True),
-    "region": env("OCI_REGION", "ap-mumbai-1"),
+    "region": env("OCI_REGION", "af-johannesburg-1"),
 }
 if env("OCI_KEY_PASSPHRASE"):
     OCI_CONFIG["pass_phrase"] = env("OCI_KEY_PASSPHRASE")
@@ -116,18 +116,18 @@ IMAGE_OCID = env("OCI_IMAGE_OCID")                    # auto-detected if empty
 AVAILABILITY_DOMAIN = env("OCI_AVAILABILITY_DOMAIN")  # auto-detected if empty
 
 SHAPE = env("SHAPE", "VM.Standard.A1.Flex")
-# Tried in order on every attempt: biggest free size first, then smaller ones.
-SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12,1:6"))
+# Only the requested 2 OCPU / 12 GB configuration is attempted.
+SHAPE_CONFIGS = parse_shapes(env("SHAPE_CONFIGS", "2:12"))
 # Fixed shapes (e.g. VM.Standard.E2.1.Micro) take no size; try them once per attempt.
 IS_FLEX = SHAPE.endswith(".Flex")
 if not IS_FLEX:
     SHAPE_CONFIGS = [(0, 0)]
-BOOT_VOLUME_GB = int(env("BOOT_VOLUME_GB", "100"))
-DISPLAY_NAME = env("DISPLAY_NAME", "free-arm-server")
+BOOT_VOLUME_GB = int(env("BOOT_VOLUME_GB", "50"))
+DISPLAY_NAME = env("DISPLAY_NAME", "nilckson-web-server-final")
 OS_NAME = env("OS_NAME", "Canonical Ubuntu")
 OS_VERSION = env("OS_VERSION", "24.04")
 
-RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "60"))
+RETRY_INTERVAL = int(env("RETRY_INTERVAL_SECONDS", "300"))
 RUN_MINUTES = float(env("RUN_MINUTES", "25"))  # how long one run keeps trying
 
 SMTP_HOST = env("SMTP_HOST", "smtp.gmail.com")
@@ -277,9 +277,15 @@ def run():
     compute = oci.core.ComputeClient(OCI_CONFIG)
     network = oci.core.VirtualNetworkClient(OCI_CONFIG)
 
-    if find_existing_instance(compute):
-        log("Instance already exists. Nothing to do.")
-        set_github_output("done", "true")
+    existing = find_existing_instance(compute)
+    if existing:
+        log("Matching instance already exists. Checking its lifecycle state...")
+        state = wait_until_running(compute, existing.id)
+        if state == "RUNNING":
+            log("Matching instance is RUNNING. Nothing to do.")
+            set_github_output("done", "true")
+        else:
+            log(f"Matching instance is still {state or 'in an unknown state'}. Workflow remains enabled.")
         return
 
     ad = pick_availability_domain(identity)
@@ -334,7 +340,6 @@ def run():
                             f"Every size was refused with a limit error:\n{err.message}\n\n"
                             "You probably already use your free A1 quota on another instance.",
                         )
-                        set_github_output("done", "true")
                         return
                     continue
                 raise
@@ -345,11 +350,14 @@ def run():
             if state in ("TERMINATED", "TERMINATING"):
                 log(f"Instance went to {state} (capacity reclaimed). Retrying.")
                 continue
+            if state != "RUNNING":
+                log(f"Instance is still {state or 'in an unknown state'} after polling. Workflow remains enabled.")
+                return
 
             ip = public_ip_of(compute, network, inst.id)
             mask(ip)
             ip_text = ip or "(not assigned yet - check the console)"
-            log(f"SUCCESS: instance is {state}. Details sent by email (not logged).")
+            log("SUCCESS: instance is RUNNING. Details sent by email (not logged).")
             send_email(
                 "OCI instance created",
                 f"Your Oracle Cloud instance is ready.\n\n"
