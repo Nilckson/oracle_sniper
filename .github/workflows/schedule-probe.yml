@@ -1,1 +1,21 @@
 
+name: Schedule Probe
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Confirm automatic scheduling
+        run: |
+          echo "SCHEDULE PROBE SUCCESS"
+          echo "UTC time: $(date -u)"
+          echo "Event: $GITHUB_EVENT_NAME"
+          
